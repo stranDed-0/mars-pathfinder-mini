@@ -1,4 +1,4 @@
-# Papaya Pathfinder Mini — Frozen Hardware Pinout
+# Mars Pathfinder Mini — Frozen Hardware Pinout
 
 > **⚠️ HARDWARE IS 100% FROZEN**  
 > Do NOT modify any GPIO pins, I2C addresses, or component logic in the working baseline firmware. All team changes must go through feature branches + PRs.

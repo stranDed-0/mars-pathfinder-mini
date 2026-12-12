@@ -1,8 +1,10 @@
-# Papaya Pathfinder Mini
+# Mars Pathfinder Mini
 
-> **Tiny rover, frozen hardware, team-friendly firmware & UI.**
+> **Tiny rover, frozen hardware, team-friendly firmware & UI. 🚀🔴**
 
 A compact 6-wheel N20 rover built on ESP32 DevKit + ESP32-CAM, with TB6612FNG dual H-bridge, INA219 power monitor, VL53L0X ToF, and MPU6050 IMU — all on a shared I²C bus. The hardware is **100% frozen**; this repo tracks firmware, web UI, and documentation only.
+
+Named in spirit of the **Mars Pathfinder** mission (1997) — small, capable, pioneering.
 
 ---
 
@@ -69,7 +71,7 @@ All endpoints are served by the ESP32 DevKit on port 80.
 ## 📁 Repository Structure
 
 ```
-papaya-pathfinder-mini/
+mars-pathfinder-mini/
 ├── firmware/
 │   └── v1-p/
 │       └── v1-p.ino          # Baseline working sketch (DO NOT EDIT PINS)
@@ -138,4 +140,4 @@ pio device monitor
 
 ## 📄 License
 
-MIT — do whatever, but keep hardware frozen. 🥭🤖
+MIT — do whatever, but keep hardware frozen. 🔴🤖
