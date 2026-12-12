@@ -1,4 +1,5 @@
 #include <WiFi.h>
+#include <ESPmDNS.h>
 #include <WebServer.h>
 #include <Wire.h>
 #include <Adafruit_INA219.h>
@@ -9,6 +10,17 @@
 const char* ssid     = "Phone 333";
 const char* password = "huunma12";
 const char* camIP    = "10.17.215.8";  // Your ESP32-CAM IP
+
+// ======== Tunables (override with PlatformIO build_flags, e.g. -DRAMP_MS=200) ========
+#ifndef ROVER_HOSTNAME
+#define ROVER_HOSTNAME "rover"   // mDNS name -> http://rover.local/
+#endif
+#ifndef RAMP_MS
+#define RAMP_MS 300              // ms for a full 0->255 PWM swing; 0 = ramping off
+#endif
+#ifndef LOW_BAT_V
+#define LOW_BAT_V 7.0f           // 2S pack, 3.5 V/cell -> "lowBat" in /telemetry
+#endif
 
 // ======== TB6612FNG Pins ========
 const int PWMA = 25;
@@ -59,11 +71,53 @@ void setRight(int dir, int spd) {
   analogWrite(PWMB, spd);
 }
 
-void stopMotors() {
+// ======== Soft-start / soft-stop ramp ========
+// Operator commands only set a *target*; updateRamp() slews the real PWM toward it, so a
+// start, a stop or a reversal never hits the 2S pack as a step load. Values are signed
+// (+forward / -reverse), so a reversal ramps down through zero before the direction flips.
+// Failsafes (link watchdog, ToF auto-stop) call stopMotors(), which is a HARD stop with
+// no ramp - they must stop the rover now, not 300 ms from now.
+const unsigned long RAMP_TICK_MS = 5;   // ramp update period
+int   tgtL = 0, tgtR = 0;               // commanded speed, -255..255
+float outL = 0, outR = 0;               // speed currently driven, -255..255
+unsigned long lastRampMs = 0;
+
+static inline int spdOf(float o) { return (int)(fabsf(o) + 0.5f); }
+static inline int dirOf(float o) { return spdOf(o) == 0 ? 0 : (o > 0 ? 1 : -1); } // 0 = coast
+
+static float approach(float cur, float tgt, float step) {
+  if (fabsf(tgt - cur) <= step) return tgt;
+  return cur + (tgt > cur ? step : -step);
+}
+
+void stopMotors() {           // HARD stop (failsafes, setup)
+  tgtL = tgtR = 0;
+  outL = outR = 0;
   setLeft(0, 0);
   setRight(0, 0);
   isMoving = false;
   movingForward = false;
+}
+
+void softStop() {             // operator stop (dir=S): ramp down
+  tgtL = tgtR = 0;
+}
+
+void updateRamp() {
+  unsigned long now = millis();
+  unsigned long dt = now - lastRampMs;
+  if (dt < RAMP_TICK_MS) return;
+  lastRampMs = now;
+  if (dt > 2 * RAMP_TICK_MS) dt = 2 * RAMP_TICK_MS;   // a loop stall must never turn into a PWM jump
+
+  float step = (RAMP_MS > 0) ? (255.0f * dt / (float)RAMP_MS) : 510.0f;
+  outL = approach(outL, (float)tgtL, step);
+  outR = approach(outR, (float)tgtR, step);
+  setLeft (dirOf(outL), spdOf(outL));
+  setRight(dirOf(outR), spdOf(outR));
+
+  isMoving      = (spdOf(outL) != 0 || spdOf(outR) != 0 || tgtL != 0 || tgtR != 0);
+  movingForward = (outL > 0 && outR > 0);   // actual motion, so ToF auto-stop also covers ramp-up
 }
 
 // ======== MPU6050 Direct I2C Helpers ========
@@ -243,17 +297,17 @@ void handleCmd() {
 
   if (dir == "F") {
     if (autoStopEnabled && tofReady && distMM > 20 && distMM < OBSTACLE_STOP_MM) {
-      stopMotors();
+      stopMotors();                           // obstacle: hard stop, unchanged behaviour
     } else {
-      setLeft(1, spd); setRight(1, spd);
-      isMoving = true; movingForward = true;
+      tgtL = spd; tgtR = spd;
     }
   }
-  else if (dir == "B") { setLeft(-1, spd); setRight(-1, spd); isMoving = true; movingForward = false; }
-  else if (dir == "L") { setLeft(-1, spd); setRight( 1, spd); isMoving = true; movingForward = false; }
-  else if (dir == "R") { setLeft( 1, spd); setRight(-1, spd); isMoving = true; movingForward = false; }
-  else                 { stopMotors(); }
+  else if (dir == "B") { tgtL = -spd; tgtR = -spd; }
+  else if (dir == "L") { tgtL = -spd; tgtR =  spd; }
+  else if (dir == "R") { tgtL =  spd; tgtR = -spd; }
+  else                 { softStop(); }        // dir=S: ramp down
 
+  if (tgtL != 0 || tgtR != 0) isMoving = true;  // arm the link watchdog right away
   lastCmdTime = millis();
   server.send(200, "text/plain", "OK");
 }
@@ -264,12 +318,14 @@ void handleAutoStop() {
 }
 
 void handleTelemetry() {
+  bool lowBat = inaReady && packV > 0.5f && packV < LOW_BAT_V;  // v~0 = sensor fault, not a low pack
   String json = "{\"v\":" + String(packV, 2) +
                 ",\"i\":" + String(packI, 1) +
                 ",\"p\":" + String(packP, 1) +
                 ",\"d\":" + String(distMM) +
                 ",\"pitch\":" + String(pitchDeg, 1) +
-                ",\"roll\":" + String(rollDeg, 1) + "}";
+                ",\"roll\":" + String(rollDeg, 1) +
+                ",\"lowBat\":" + (lowBat ? "true" : "false") + "}";
   server.send(200, "application/json", json);
 }
 
@@ -298,6 +354,7 @@ void setup() {
   mpuReady = initMPU6050();
   Serial.println(mpuReady ? "MPU6050 : OK (0x68)" : "MPU6050 : NOT FOUND");
 
+  WiFi.setHostname(ROVER_HOSTNAME);   // DHCP hostname; must be set before begin()
   WiFi.begin(ssid, password);
   Serial.print("Connecting to WiFi");
   while (WiFi.status() != WL_CONNECTED) {
@@ -306,15 +363,24 @@ void setup() {
   }
   Serial.println("\nRover Teleop Console: http://" + WiFi.localIP().toString());
 
+  if (MDNS.begin(ROVER_HOSTNAME)) {
+    MDNS.addService("http", "tcp", 80);
+    Serial.println("mDNS    : http://" ROVER_HOSTNAME ".local/");
+  } else {
+    Serial.println("mDNS    : FAILED (use the IP above)");
+  }
+
   server.on("/", handleRoot);
   server.on("/cmd", handleCmd);
   server.on("/autostop", handleAutoStop);
   server.on("/telemetry", handleTelemetry);
   server.begin();
+  lastRampMs = millis();   // fresh ramp clock: first command after boot must ramp, not jump
 }
 
 void loop() {
   server.handleClient();
+  updateRamp();
 
   if (millis() - lastSensorTime >= 100) {
     lastSensorTime = millis();
