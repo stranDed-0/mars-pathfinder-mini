@@ -68,23 +68,78 @@ void stopMotors() {
 
 // ======== MPU6050 Direct I2C Helpers ========
 bool initMPU6050() {
+  // Check WHO_AM_I register (should be 0x68)
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(0x75); // WHO_AM_I
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom(MPU_ADDR, (uint8_t)1) != 1) return false;
+  uint8_t whoami = Wire.read();
+  if (whoami != 0x68) {
+    Serial.printf("MPU6050 WHO_AM_I: 0x%02X (expected 0x68)\n", whoami);
+    return false;
+  }
+
+  // Wake up
   Wire.beginTransmission(MPU_ADDR);
   Wire.write(0x6B); // PWR_MGMT_1
-  Wire.write(0x00); // Wake up
-  return (Wire.endTransmission() == 0);
+  Wire.write(0x00); // Clear sleep mode
+  if (Wire.endTransmission() != 0) return false;
+  delay(100); // Wait for oscillator to stabilize
+
+  // Configure sample rate divider (1kHz / (1+9) = 100Hz)
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(0x19); // SMPLRT_DIV
+  Wire.write(0x09);
+  if (Wire.endTransmission() != 0) return false;
+
+  // Configure DLPF (Digital Low Pass Filter) - 44Hz bandwidth, 4.9ms delay
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(0x1A); // CONFIG
+  Wire.write(0x03);
+  if (Wire.endTransmission() != 0) return false;
+
+  // Configure accelerometer range to ±8g
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(0x1C); // ACCEL_CONFIG
+  Wire.write(0x10); // AFS_SEL = 2 (±8g)
+  if (Wire.endTransmission() != 0) return false;
+
+  // Configure gyro range to ±500°/s (not used but good practice)
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(0x1B); // GYRO_CONFIG
+  Wire.write(0x08); // FS_SEL = 1 (±500°/s)
+  if (Wire.endTransmission() != 0) return false;
+
+  // Enable interrupt on data ready (optional, not used here)
+  // Wire.beginTransmission(MPU_ADDR);
+  // Wire.write(0x38); // INT_ENABLE
+  // Wire.write(0x01);
+  // Wire.endTransmission();
+
+  Serial.println("MPU6050 configured: 100Hz, ±8g, DLPF 44Hz");
+  return true;
 }
 
 void readMPU6050() {
   Wire.beginTransmission(MPU_ADDR);
   Wire.write(0x3B); // ACCEL_XOUT_H
-  if (Wire.endTransmission(false) != 0) return;
-  if (Wire.requestFrom(MPU_ADDR, (uint8_t)6) != 6) return;
+  if (Wire.endTransmission(false) != 0) {
+    mpuReady = false;
+    return;
+  }
+  if (Wire.requestFrom(MPU_ADDR, (uint8_t)6) != 6) {
+    mpuReady = false;
+    return;
+  }
 
   int16_t ax = (Wire.read() << 8) | Wire.read();
   int16_t ay = (Wire.read() << 8) | Wire.read();
   int16_t az = (Wire.read() << 8) | Wire.read();
 
   float fx = ax, fy = ay, fz = az;
+  // Accel sensitivity at ±8g = 4096 LSB/g
+  fx /= 4096.0; fy /= 4096.0; fz /= 4096.0;
+
   rollDeg  = atan2(fy, fz) * 180.0 / PI;
   pitchDeg = atan2(-fx, sqrt(fy * fy + fz * fz)) * 180.0 / PI;
 }
@@ -95,13 +150,61 @@ void updateSensors() {
     packV = ina219.getBusVoltage_V();
     packI = ina219.getCurrent_mA();
     packP = ina219.getPower_mW();
+  } else {
+    // Try to re-initialize INA219 periodically
+    static uint32_t lastInaRetry = 0;
+    if (millis() - lastInaRetry > 5000) {
+      lastInaRetry = millis();
+      inaReady = ina219.begin();
+      if (inaReady) Serial.println("INA219  : Recovered (0x40)");
+    }
   }
+
   if (tofReady) {
     uint16_t d = tof.readRangeContinuousMillimeters();
-    if (!tof.timeoutOccurred()) distMM = d;
+    if (!tof.timeoutOccurred()) {
+      distMM = d;
+    } else {
+      // Sensor timeout - mark as not ready, will retry
+      tofReady = false;
+      Serial.println("VL53L0X : Timeout - marking offline");
+    }
+  } else {
+    // Try to re-initialize VL53L0X periodically
+    static uint32_t lastTofRetry = 0;
+    if (millis() - lastTofRetry > 10000) {
+      lastTofRetry = millis();
+      tof.setTimeout(500);
+      tof.setSignalRateLimit(0.1);
+      tofReady = tof.init();
+      if (tofReady) {
+        tof.startContinuous(50);
+        Serial.println("VL53L0X : Recovered (0x29)");
+      }
+    }
   }
+
   if (mpuReady) {
     readMPU6050();
+    // Verify MPU6050 still responding
+    static uint32_t lastMpuCheck = 0;
+    if (millis() - lastMpuCheck > 5000) {
+      lastMpuCheck = millis();
+      Wire.beginTransmission(MPU_ADDR);
+      Wire.write(0x75); // WHO_AM_I
+      if (Wire.endTransmission(false) != 0 || Wire.requestFrom(MPU_ADDR, (uint8_t)1) != 1 || Wire.read() != 0x68) {
+        mpuReady = false;
+        Serial.println("MPU6050 : Lost communication");
+      }
+    }
+  } else {
+    // Try to re-initialize MPU6050 periodically
+    static uint32_t lastMpuRetry = 0;
+    if (millis() - lastMpuRetry > 10000) {
+      lastMpuRetry = millis();
+      mpuReady = initMPU6050();
+      if (mpuReady) Serial.println("MPU6050 : Recovered (0x68)");
+    }
   }
 
   // Onboard obstacle failsafe (blocks forward drive only; reverse/turn still work)
@@ -264,12 +367,14 @@ void handleAutoStop() {
 }
 
 void handleTelemetry() {
+  bool lowBat = (packV > 0.5 && packV < 7.0); // 2S Li-ion: 7.0V = ~3.5V/cell warning
   String json = "{\"v\":" + String(packV, 2) +
                 ",\"i\":" + String(packI, 1) +
                 ",\"p\":" + String(packP, 1) +
                 ",\"d\":" + String(distMM) +
                 ",\"pitch\":" + String(pitchDeg, 1) +
-                ",\"roll\":" + String(rollDeg, 1) + "}";
+                ",\"roll\":" + String(rollDeg, 1) +
+                ",\"lowBat\":" + String(lowBat ? "true" : "false") + "}";
   server.send(200, "application/json", json);
 }
 
@@ -286,17 +391,30 @@ void setup() {
   inaReady = ina219.begin();
   Serial.println(inaReady ? "INA219  : OK (0x40)" : "INA219  : NOT FOUND");
 
-  tof.setTimeout(200);
+  // VL53L0X initialization with diagnostics
+  tof.setTimeout(500);
+  tof.setSignalRateLimit(0.1);
+  tof.setVcselPulsePeriod(VL53L0X::VcselPeriodPreRange, 18);
+  tof.setVcselPulsePeriod(VL53L0X::VcselPeriodFinalRange, 14);
   tofReady = tof.init();
   if (tofReady) {
     tof.startContinuous(50);
-    Serial.println("VL53L0X : OK (0x29)");
+    Serial.println("VL53L0X : OK (0x29) - continuous 50ms");
   } else {
-    Serial.println("VL53L0X : NOT FOUND");
+    Serial.println("VL53L0X : NOT FOUND - check wiring/address");
+    // Try to detect if device responds at all
+    Wire.beginTransmission(0x29);
+    uint8_t err = Wire.endTransmission();
+    Serial.printf("VL53L0X I2C ping: %s (err=%d)\n", err == 0 ? "ACK" : "NACK", err);
   }
 
   mpuReady = initMPU6050();
-  Serial.println(mpuReady ? "MPU6050 : OK (0x68)" : "MPU6050 : NOT FOUND");
+  Serial.println(mpuReady ? "MPU6050 : OK (0x68) - configured" : "MPU6050 : NOT FOUND - check wiring/address");
+  if (!mpuReady) {
+    Wire.beginTransmission(0x68);
+    uint8_t err = Wire.endTransmission();
+    Serial.printf("MPU6050 I2C ping: %s (err=%d)\n", err == 0 ? "ACK" : "NACK", err);
+  }
 
   WiFi.begin(ssid, password);
   Serial.print("Connecting to WiFi");
