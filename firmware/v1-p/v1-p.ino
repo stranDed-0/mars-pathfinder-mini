@@ -355,9 +355,16 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
 )rawliteral";
 
 // ======== HTTP Handlers ========
+void addCORS() {
+  server.sendHeader("Access-Control-Allow-Origin", "*");
+  server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
+}
+
 void handleRoot() {
   String page = INDEX_HTML;
   page.replace("%CAM_IP%", camIP);
+  addCORS();
   server.send(200, "text/html", page);
 }
 
@@ -379,11 +386,13 @@ void handleCmd() {
   else                 { stopMotors(); }
 
   lastCmdTime = millis();
+  addCORS();
   server.send(200, "text/plain", "OK");
 }
 
 void handleAutoStop() {
   autoStopEnabled = (server.arg("en").toInt() == 1);
+  addCORS();
   server.send(200, "text/plain", autoStopEnabled ? "ON" : "OFF");
 }
 
@@ -396,6 +405,7 @@ void handleTelemetry() {
                 ",\"pitch\":" + String(pitchDeg, 1) +
                 ",\"roll\":" + String(rollDeg, 1) +
                 ",\"lowBat\":" + String(lowBat ? "true" : "false") + "}";
+  addCORS();
   server.send(200, "application/json", json);
 }
 
@@ -449,6 +459,10 @@ void setup() {
   server.on("/cmd", handleCmd);
   server.on("/autostop", handleAutoStop);
   server.on("/telemetry", handleTelemetry);
+  server.on("/cmd", HTTP_OPTIONS, []() { addCORS(); server.send(204); });
+  server.on("/autostop", HTTP_OPTIONS, []() { addCORS(); server.send(204); });
+  server.on("/telemetry", HTTP_OPTIONS, []() { addCORS(); server.send(204); });
+  server.on("/", HTTP_OPTIONS, []() { addCORS(); server.send(204); });
   server.begin();
 }
 
