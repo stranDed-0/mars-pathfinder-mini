@@ -20,7 +20,8 @@ const int BIN1 = 32;
 const int BIN2 = 33;
 
 // ======== I2C Sensors ========
-const uint8_t MPU_ADDR = 0x68;
+// MPU address will be auto-detected (0x68 or 0x69)
+uint8_t MPU_ADDR = 0x68;  // Default, will be updated by initMPU6050()
 Adafruit_INA219 ina219;
 VL53L0X tof;
 
@@ -66,18 +67,32 @@ void stopMotors() {
   movingForward = false;
 }
 
-// ======== MPU6050 Direct I2C Helpers ========
+// ======== MPU6050/MPU6500 Direct I2C Helpers ========
 bool initMPU6050() {
-  // Check WHO_AM_I register (should be 0x68)
-  Wire.beginTransmission(MPU_ADDR);
-  Wire.write(0x75); // WHO_AM_I
-  if (Wire.endTransmission(false) != 0) return false;
-  if (Wire.requestFrom(MPU_ADDR, (uint8_t)1) != 1) return false;
-  uint8_t whoami = Wire.read();
-  if (whoami != 0x68) {
-    Serial.printf("MPU6050 WHO_AM_I: 0x%02X (expected 0x68)\n", whoami);
+  // Auto-detect MPU address (0x68 or 0x69)
+  const uint8_t possibleAddrs[] = {0x68, 0x69};
+  uint8_t foundAddr = 0;
+  uint8_t whoami = 0;
+  
+  for (uint8_t addr : possibleAddrs) {
+    Wire.beginTransmission(addr);
+    Wire.write(0x75); // WHO_AM_I
+    if (Wire.endTransmission(false) != 0) continue;
+    if (Wire.requestFrom(addr, (uint8_t)1) != 1) continue;
+    whoami = Wire.read();
+    if (whoami == 0x68 || whoami == 0x70) {
+      foundAddr = addr;
+      break;
+    }
+  }
+  
+  if (!foundAddr) {
+    Serial.println("MPU: NOT FOUND at 0x68 or 0x69");
     return false;
   }
+  
+  MPU_ADDR = foundAddr;
+  Serial.printf("MPU detected: %s (WHO_AM_I=0x%02X @ 0x%02X)\n", whoami == 0x70 ? "MPU6500" : "MPU6050", whoami, MPU_ADDR);
 
   // Wake up
   Wire.beginTransmission(MPU_ADDR);
@@ -192,7 +207,13 @@ void updateSensors() {
       lastMpuCheck = millis();
       Wire.beginTransmission(MPU_ADDR);
       Wire.write(0x75); // WHO_AM_I
-      if (Wire.endTransmission(false) != 0 || Wire.requestFrom(MPU_ADDR, (uint8_t)1) != 1 || Wire.read() != 0x68) {
+      uint8_t whoami = 0;
+      Wire.beginTransmission(MPU_ADDR);
+      Wire.write(0x75); // WHO_AM_I
+      if (Wire.endTransmission(false) == 0 && Wire.requestFrom(MPU_ADDR, (uint8_t)1) == 1) {
+        whoami = Wire.read();
+      }
+      if (whoami != 0x68 && whoami != 0x70) {
         mpuReady = false;
         Serial.println("MPU6050 : Lost communication");
       }
@@ -203,7 +224,7 @@ void updateSensors() {
     if (millis() - lastMpuRetry > 10000) {
       lastMpuRetry = millis();
       mpuReady = initMPU6050();
-      if (mpuReady) Serial.println("MPU6050 : Recovered (0x68)");
+      if (mpuReady) Serial.println("MPU : Recovered");
     }
   }
 
@@ -409,11 +430,11 @@ void setup() {
   }
 
   mpuReady = initMPU6050();
-  Serial.println(mpuReady ? "MPU6050 : OK (0x68) - configured" : "MPU6050 : NOT FOUND - check wiring/address");
+  Serial.println(mpuReady ? "MPU : OK - configured" : "MPU : NOT FOUND - check wiring/address");
   if (!mpuReady) {
-    Wire.beginTransmission(0x68);
+    Wire.beginTransmission(MPU_ADDR);
     uint8_t err = Wire.endTransmission();
-    Serial.printf("MPU6050 I2C ping: %s (err=%d)\n", err == 0 ? "ACK" : "NACK", err);
+    Serial.printf("MPU I2C ping @ 0x%02X: %s (err=%d)\n", MPU_ADDR, err == 0 ? "ACK" : "NACK", err);
   }
 
   WiFi.begin(ssid, password);
