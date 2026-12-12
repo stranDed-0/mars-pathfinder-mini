@@ -78,10 +78,22 @@
 }
 ```
 
+### Network Endpoints (Frozen)
+
+| Device | IP Address | Port | Service |
+|--------|------------|------|---------|
+| **ESP32 DevKit** | `10.17.215.78` | 80 | HTTP API (`/cmd`, `/telemetry`, `/autostop`, `/`) |
+| **ESP32-CAM** | `10.17.215.8` | 81 | MJPEG Stream (`/stream`) |
+
 ### ESP32-CAM Stream
 - **URL:** `http://10.17.215.8:81/stream`
 - **Format:** MJPEG over HTTP
 - **Configurable** via the UI’s “Reload Cam” input (stored in browser, not on device).
+
+### ESP32 DevKit API Base
+- **Base URL:** `http://10.17.215.78`
+- **Endpoints:** `/`, `/cmd`, `/telemetry`, `/autostop`
+- **Telemetry Poll:** 400 ms (see API contract above)
 
 ---
 

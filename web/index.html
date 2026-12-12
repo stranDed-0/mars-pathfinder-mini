@@ -1,229 +1,697 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
-<title>Rover Teleop Console</title>
+<title>Mars Pathfinder Mini - Mission Control</title>
 <style>
-  body { font-family: system-ui, sans-serif; background: #111; color: #eee; text-align: center; margin: 0; padding: 10px; }
-  .cam-wrap { max-width: 420px; margin: 0 auto 8px; background: #000; border: 2px solid #333; border-radius: 8px; overflow: hidden; }
-  img { width: 100%; display: block; min-height: 170px; background: #000; }
-  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; max-width: 420px; margin: 8px auto; }
-  .card { background: #1e1e1e; padding: 7px 6px; border-radius: 8px; border: 1px solid #333; }
-  .lbl { font-size: 0.72rem; color: #aaa; }
-  .val { font-size: 1.05rem; font-weight: bold; color: #4ade80; }
-  .warn { color: #f87171 !important; }
-  .pad { display: grid; grid-template-columns: repeat(3, 76px); gap: 8px; justify-content: center; margin: 12px auto; }
-  button { height: 60px; font-size: 1.15rem; font-weight: bold; border: none; border-radius: 10px; background: #2d2d2d; color: #fff; cursor: pointer; touch-action: none; }
-  button:active { background: #2563eb; }
-  .stop { background: #dc2626; }
-  .ctrl-row { display: flex; justify-content: center; align-items: center; gap: 12px; margin: 8px auto; flex-wrap: wrap; font-size: 0.85rem; }
-  input[type=range] { width: 180px; }
-  .small { font-size: 0.75rem; color: #999; margin-top: 4px; }
-  .mock-badge { display: inline-block; background: #f59e0b; color: #111; padding: 2px 8px; border-radius: 4px; font-size: 0.7rem; font-weight: bold; margin-left: 8px; vertical-align: middle; }
-  .mock-toggle { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 8px auto; font-size: 0.85rem; }
-  .mock-toggle label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-  .mock-toggle input[type=checkbox] { width: 18px; height: 18px; accent-color: #f59e0b; }
+  :root {
+    --bg:#0b0d10; --fg:#e8e8e8; --muted:#888; --card:#15181c; --border:#2a2f36;
+    --accent:#00d4aa; --warn:#f59e0b; --danger:#ef4444; --info:#3b82f6;
+    --earth:#0078d4; --mars:#c1440e;
+  }
+  *{box-sizing:border-box}
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:12px;line-height:1.4}
+  a{color:var(--accent)}
+  .container{max-width:980px;margin:0 auto}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap}
+  h1{font-size:1.2rem;margin:0;display:flex;align-items:center;gap:8px}
+  .badge{font-size:0.65rem;font-weight:700;padding:2px 8px;border-radius:999px;white-space:nowrap}
+  .badge-ok{background:#064e3b;color:#6ee7b7}
+  .badge-warn{background:#78350f;color:#fcd34d}
+  .badge-danger{background:#7f1d1d;color:#fca5a5}
+  .badge-info{background:#1e3a5f;color:#93c5fd}
+  .badge-mock{background:#78350f;color:#fcd34d}
+
+  /* Camera */
+  .cam-wrap{position:relative;background:#000;border:2px solid var(--border);border-radius:10px;overflow:hidden;aspect-ratio:4/3}
+  .cam-wrap img{width:100%;height:100%;object-fit:cover;display:block}
+  .cam-overlay{position:absolute;inset:0;pointer-events:none}
+  .cam-center-zone{border:2px dashed var(--warn);border-radius:4px}
+  .cam-obstacle-box{border:2px solid var(--danger);border-radius:4px;background:rgba(239,68,68,0.1)}
+  .cam-marker-box{border:2px solid #d946ef;border-radius:4px;background:rgba(217,70,239,0.1)}
+  .cam-hud{position:absolute;top:8px;left:8px;right:8px;display:flex;justify-content:space-between;pointer-events:none}
+  .hud-chip{background:rgba(0,0,0,0.7);padding:4px 10px;border-radius:6px;font-size:0.7rem;font-weight:600;backdrop-filter:blur(4px)}
+
+  /* Grid Cards */
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:12px 0}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px}
+  .card .lbl{font-size:0.65rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px}
+  .card .val{font-size:1.1rem;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+  .card .val.warn{color:var(--warn)}
+  .card .val.danger{color:var(--danger)}
+  .card .sub{font-size:0.7rem;color:var(--muted);margin-top:2px}
+
+  /* Control Row */
+  .ctrl-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;margin:10px 0;font-size:0.8rem}
+  .ctrl-group{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  input[type=range]{width:160px;accent-color:var(--accent)}
+
+  /* Gamepad / Virtual Joystick */
+  .gamepad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;max-width:300px;margin:12px auto}
+  .gp-btn{aspect-ratio:1;display:flex;align-items:center;justify-content:center;font-weight:700;border:none;border-radius:12px;background:var(--card);color:var(--fg);touch-action:none;user-select:none;box-shadow:0 2px 8px rgba(0,0,0,0.3)}
+  .gp-btn:active{background:var(--accent);color:#000}
+  .gp-btn.stop{background:var(--danger);color:#fff}
+  .gp-btn.stop:active{background:#fff;color:var(--danger)}
+  .gp-btn.center{background:transparent;box-shadow:none}
+
+  /* Bandwidth Meter */
+  .bw-meter{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:12px;margin:12px 0}
+  .bw-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px}
+  .bw-bar{height:10px;background:#0d1117;border-radius:5px;overflow:hidden;position:relative}
+  .bw-fill{height:100%;background:linear-gradient(90deg,var(--accent),var(--info));transition:width 0.3s;border-radius:5px}
+  .bw-fill.warn{background:linear-gradient(90deg,var(--warn),#fbbf24)}
+  .bw-fill.danger{background:linear-gradient(90deg,var(--danger),#f87171)}
+  .bw-labels{display:flex;justify-content:space-between;font-size:0.65rem;color:var(--muted);margin-top:4px}
+  .profile-btns{display:flex;gap:6px;flex-wrap:wrap}
+  .profile-btn{padding:6px 12px;border:1px solid var(--border);background:var(--card);color:var(--fg);border-radius:6px;font-size:0.7rem;cursor:pointer;transition:all 0.15s}
+  .profile-btn.active{border-color:var(--accent);background:rgba(0,212,170,0.15);color:var(--accent)}
+  .profile-btn:hover:not(.active){border-color:var(--accent)}
+
+  /* Power Budget */
+  .power-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}
+  @media(max-width:600px){.power-grid{grid-template-columns:repeat(2,1fr)}}
+  .power-card{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px;text-align:center}
+  .power-card .icon{font-size:1.2rem;margin-bottom:4px}
+  .power-card .val{font-size:1rem;font-weight:700;color:var(--accent)}
+  .power-card .lbl{font-size:0.6rem;color:var(--muted);text-transform:uppercase}
+  .runtime-est{grid-column:span 4;font-size:0.75rem;color:var(--muted);text-align:center;padding-top:4px;border-top:1px solid var(--border);margin-top:8px}
+  @media(max-width:600px){.runtime-est{grid-column:span 2}}
+
+  /* Autonomy & Failsafe Badges */
+  .failsafe-grid{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:10px 0}
+  .fs-badge{display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;font-size:0.7rem;font-weight:600;background:var(--card);border:1px solid var(--border)}
+  .fs-badge .dot{width:8px;height:8px;border-radius:50%}
+  .fs-badge.ok .dot{background:var(--accent);box-shadow:0 0 8px var(--accent)}
+  .fs-badge.warn .dot{background:var(--warn);box-shadow:0 0 8px var(--warn)}
+  .fs-badge.info .dot{background:var(--info);box-shadow:0 0 8px var(--info)}
+
+  /* Mode Selector */
+  .mode-selector{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap;margin:10px 0;padding:10px;background:var(--card);border:1px solid var(--border);border-radius:10px}
+  .mode-btn{padding:8px 16px;border:1px solid var(--border);background:var(--bg);color:var(--fg);border-radius:8px;font-size:0.75rem;cursor:pointer;transition:all 0.15s}
+  .mode-btn.active{border-color:var(--accent);background:rgba(0,212,170,0.15);color:var(--accent)}
+  .mode-btn:hover:not(.active){border-color:var(--accent)}
+
+  .small{font-size:0.7rem;color:var(--muted);text-align:center;margin-top:8px}
+
+  /* Tooltips */
+  .tooltip{position:relative;cursor:help}
+  .tooltip::after{content:attr(data-tip);position:absolute;bottom:125%;left:50%;transform:translateX(-50%);background:#111;border:1px solid var(--border);padding:6px 10px;border-radius:6px;font-size:0.65rem;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity 0.2s;z-index:10}
+  .tooltip:hover::after{opacity:1}
+
+  /* Log/Console */
+  .console{background:#05080c;border:1px solid var(--border);border-radius:8px;padding:8px;height:120px;overflow-y:auto;font-family:ui-monospace,SFMono-Regular,monospace;font-size:0.65rem;color:#8f8;white-space:pre-wrap;max-height:120px}
+  .console .log-line{margin:2px 0;border-bottom:1px solid rgba(255,255,255,0.03);padding-bottom:2px}
+  .console .log-warn{color:var(--warn)}
+  .console .log-danger{color:var(--danger)}
+  .console .log-info{color:var(--info)}
 </style>
 </head>
 <body>
-  <h3 style="margin:2px 0 6px;">Rover Teleop Console <span id="mockBadge" class="mock-badge" style="display:none;">MOCK MODE</span></h3>
+<div class="container">
+  <header>
+    <h1>🚀 Mars Pathfinder Mini <span id="modeBadge" class="badge badge-info">ROVER MODE</span></h1>
+    <div id="connectionBadge" class="badge badge-danger">DISCONNECTED</div>
+  </header>
 
-  <div class="mock-toggle">
-    <label>
-      <input type="checkbox" id="mockToggle" onchange="toggleMockMode()">
-      Mock Telemetry Mode
-    </label>
-    <span id="mockStatus" class="small"></span>
-  </div>
-
+  <!-- Camera Stream -->
   <div class="cam-wrap">
     <img id="cam" src="http://10.17.215.8:81/stream" alt="ESP32-CAM Stream">
+    <div class="cam-overlay" id="camOverlay"></div>
+    <div class="cam-hud">
+      <span class="hud-chip" id="cvStatus">CV: INIT</span>
+      <span class="hud-chip" id="streamStats">-- fps / -- kbps</span>
+    </div>
   </div>
-  <div style="margin-bottom:6px;">
-    <input id="camIp" value="10.17.215.8" style="width:115px;padding:4px;background:#222;color:#fff;border:1px solid #444;border-radius:4px;">
-    <button onclick="reloadCam()" style="height:26px;font-size:0.78rem;padding:0 10px;">Reload Cam</button>
+  <div style="margin:8px 0;display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+    <input id="camIp" value="10.17.215.8" style="width:120px;padding:6px 10px;background:var(--card);color:var(--fg);border:1px solid var(--border);border-radius:6px;font-size:0.8rem">
+    <button onclick="reloadCam()" class="profile-btn">Reload Cam</button>
+    <button onclick="toggleFullscreen()" class="profile-btn">Fullscreen</button>
+    <button onclick="snapshot()" class="profile-btn">Snapshot</button>
+    <button onclick="rotateCam(90)" class="profile-btn">↻ 90°</button>
   </div>
 
-  <div class="grid">
-    <div class="card"><div class="lbl">Battery</div><div id="v" class="val">-- V</div></div>
+  <!-- Telemetry Grid -->
+  <div class="grid" id="telemetryGrid">
+    <div class="card"><div class="lbl">Battery</div><div id="v" class="val">-- V</div><div class="sub" id="vEst">--</div></div>
     <div class="card"><div class="lbl">Current</div><div id="i" class="val">-- mA</div></div>
     <div class="card"><div class="lbl">Power</div><div id="p" class="val">-- W</div></div>
-    <div class="card"><div class="lbl">ToF Dist</div><div id="d" class="val">-- mm</div></div>
-    <div class="card"><div class="lbl">Pitch</div><div id="pi" class="val">-- &deg;</div></div>
-    <div class="card"><div class="lbl">Roll</div><div id="ro" class="val">-- &deg;</div></div>
+    <div class="card"><div class="lbl">ToF Distance</div><div id="d" class="val">-- mm</div><div class="sub" id="dSub">--</div></div>
+    <div class="card"><div class="lbl">Pitch</div><div id="pi" class="val">-- °</div></div>
+    <div class="card"><div class="lbl">Roll</div><div id="ro" class="val">-- °</div></div>
+  </div>
+
+  <!-- Bandwidth & Data Cap Meter -->
+  <div class="bw-meter" id="bwMeter">
+    <div class="bw-header">
+      <span class="lbl">Bandwidth & Data Cap</span>
+      <div style="display:flex;align-items:center;gap:8px">
+        <label class="tooltip" data-tip="Auto-reduce FPS/quality when approaching data cap or high latency"><input type="checkbox" id="autoThrottle" checked onchange="setAutoThrottle()"> Auto-Throttle</label>
+        <span id="kbps" class="val">-- kbps</span>
+      </div>
+    </div>
+    <div class="bw-bar"><div id="bwFill" class="bw-fill" style="width:0%"></div></div>
+    <div class="bw-labels"><span id="bwUsed">0 MB</span><span id="bwCap">/ 100 MB</span></div>
+    <div class="profile-btns" style="margin-top:10px">
+      <button class="profile-btn" data-profile="Eco" onclick="setProfile('Eco')" title="5 fps, 50% quality - minimal bandwidth">Eco</button>
+      <button class="profile-btn active" data-profile="Balanced" onclick="setProfile('Balanced')" title="10 fps, 70% quality - balanced">Balanced</button>
+      <button class="profile-btn" data-profile="Inspect" onclick="setProfile('Inspect')" title="20 fps, 90% quality - high detail">Inspect</button>
+    </div>
+  </div>
+
+  <!-- Power Budget Indicators -->
+  <div class="power-grid">
+    <div class="power-card"><div class="icon">🔋</div><div id="pbV" class="val">-- V</div><div class="lbl">Pack Voltage</div></div>
+    <div class="power-card"><div class="icon">⚡</div><div id="pbI" class="val">-- mA</div><div class="lbl">Current Draw</div></div>
+    <div class="power-card"><div class="icon">🔌</div><div id="pbP" class="val">-- W</div><div class="lbl">Power</div></div>
+    <div class="power-card"><div class="icon">⏱️</div><div id="pbRuntime" class="val">-- min</div><div class="lbl">Est. Runtime</div></div>
+    <div class="runtime-est" id="runtimeNote">Connect to rover for power budget estimate</div>
+  </div>
+
+  <!-- Autonomy & Failsafe Badges -->
+  <div class="failsafe-grid">
+    <div class="fs-badge ok" id="fsTof"><span class="dot"></span>18 cm ToF Auto-Stop</div>
+    <div class="fs-badge ok" id="fsLink"><span class="dot"></span>600 ms Link Failsafe</div>
+    <div class="fs-badge info" id="fsCv"><span class="dot"></span>Laptop CV Assist</div>
+    <div class="fs-badge warn" id="fsLowBat"><span class="dot"></span>Low-Bat Warning</div>
+  </div>
+
+  <!-- Control Mode Selector -->
+  <div class="mode-selector">
+    <span class="lbl">Control Mode:</span>
+    <button class="mode-btn active" data-mode="rover" onclick="setMode('rover')">🚀 Rover (10.17.215.78)</button>
+    <button class="mode-btn" data-mode="vision" onclick="setMode('vision')">💻 Vision Proxy (localhost:5000)</button>
+    <button class="mode-btn" data-mode="mock" onclick="setMode('mock')">🧪 Mock Telemetry</button>
+  </div>
+
+  <!-- Gamepad / Virtual Joystick -->
+  <div class="gamepad" id="gamepad">
+    <div class="gp-btn center"></div>
+    <button class="gp-btn" ontouchstart="gpStart('F')" ontouchend="gpStop()" onmousedown="gpStart('F')" onmouseup="gpStop()" onmouseleave="gpStop()">▲</button>
+    <div class="gp-btn center"></div>
+    <button class="gp-btn" ontouchstart="gpStart('L')" ontouchend="gpStop()" onmousedown="gpStart('L')" onmouseup="gpStop()" onmouseleave="gpStop()">◀</button>
+    <button class="gp-btn stop" onclick="gpStop()">■</button>
+    <button class="gp-btn" ontouchstart="gpStart('R')" ontouchend="gpStop()" onmousedown="gpStart('R')" onmouseup="gpStop()" onmouseleave="gpStop()">▶</button>
+    <div class="gp-btn center"></div>
+    <button class="gp-btn" ontouchstart="gpStart('B')" ontouchend="gpStop()" onmousedown="gpStart('B')" onmouseup="gpStop()" onmouseleave="gpStop()">▼</button>
+    <div class="gp-btn center"></div>
+  </div>
+
+  <!-- Legacy Button Pad (fallback) -->
+  <div class="pad" id="legacyPad" style="display:none">
+    <div></div>
+    <button onpointerdown="startDrive('F')" onpointerup="stopDrive()" onpointerleave="stopDrive()">W / ▲</button>
+    <div></div>
+    <button onpointerdown="startDrive('L')" onpointerup="stopDrive()" onpointerleave="stopDrive()">A / ◀</button>
+    <button class="stop" onclick="stopDrive()">STOP</button>
+    <button onpointerdown="startDrive('R')" onpointerup="stopDrive()" onpointerleave="stopDrive()">D / ▶</button>
+    <div></div>
+    <button onpointerdown="startDrive('B')" onpointerup="stopDrive()" onpointerleave="stopDrive()">S / ▼</button>
+    <div></div>
   </div>
 
   <div class="ctrl-row">
-    <div>Speed: <span id="spdVal">180</span>
-      <input id="spd" type="range" min="80" max="255" value="180" oninput="document.getElementById('spdVal').innerText=this.value">
-    </div>
+    <div class="ctrl-group">Speed: <span id="spdVal">180</span><input id="spd" type="range" min="80" max="255" value="180" oninput="document.getElementById('spdVal').innerText=this.value"></div>
     <label><input id="as" type="checkbox" checked onchange="toggleAutoStop()"> ToF Auto-Stop (&lt;18cm)</label>
   </div>
 
-  <div class="pad">
-    <div></div>
-    <button onpointerdown="startDrive('F')" onpointerup="stopDrive()" onpointerleave="stopDrive()">W / &#8593;</button>
-    <div></div>
-    <button onpointerdown="startDrive('L')" onpointerup="stopDrive()" onpointerleave="stopDrive()">A / &#8592;</button>
-    <button class="stop" onclick="stopDrive()">STOP</button>
-    <button onpointerdown="startDrive('R')" onpointerup="stopDrive()" onpointerleave="stopDrive()">D / &#8594;</button>
-    <div></div>
-    <button onpointerdown="startDrive('B')" onpointerup="stopDrive()" onpointerleave="stopDrive()">S / &#8595;</button>
-    <div></div>
-  </div>
-  <div class="small">Keys: W A S D / Arrows &bull; Space = Stop &bull; 600ms link failsafe active</div>
+  <!-- Console Log -->
+  <div class="console" id="console"></div>
+
+  <div class="small">Keys: W A S D / Arrows • Space = Stop • Gamepad on mobile • Bandwidth profiles: Eco/Balanced/Inspect</div>
+</div>
 
 <script>
-  // Detect if we're running in mock-friendly context (file:// or localhost)
-  const isMockContext = () => {
-    const proto = window.location.protocol;
-    const host = window.location.hostname;
-    return proto === 'file:' || host === 'localhost' || host === '127.0.0.1' || host === '';
-  };
+// =============================================================================
+// Configuration & State
+// =============================================================================
+const CONFIG = {
+  rover: { base: "http://10.17.215.78", cam: "http://10.17.215.8:81/stream" },
+  vision: { base: "http://localhost:5000", cam: "http://localhost:5000/stream" },
+  mock: { base: "", cam: "" }
+};
 
-  // Mock telemetry generator
-  let mockTelemetry = {
-    v: 7.8,      // Battery voltage (V)
-    i: 1250,     // Current (mA)
-    p: 9750,     // Power (mW)
-    d: 450,      // ToF distance (mm)
-    pitch: 2.3,  // Pitch (degrees)
-    roll: -1.1   // Roll (degrees)
-  };
-  let mockInterval = null;
-  let mockDirection = 'F';
-  let mockMoving = false;
+let currentMode = "rover"; // 'rover' | 'vision' | 'mock'
+let mockEnabled = false;
+let activeDir = null, cmdTimer = null;
+let gpTimer = null;
+let telemetryTimer = null;
+let statsTimer = null;
+let camRotation = 0;
 
-  function generateMockTelemetry() {
-    // Simulate battery drain
-    mockTelemetry.v = Math.max(6.6, mockTelemetry.v - (Math.random() * 0.002));
-    // Simulate current variation based on movement
-    if (mockMoving) {
-      mockTelemetry.i = 800 + Math.random() * 800;
-    } else {
-      mockTelemetry.i = 50 + Math.random() * 100;
-    }
-    mockTelemetry.p = mockTelemetry.v * mockTelemetry.i;
+// Bandwidth tracking
+let bwStats = { sent: 0, received: 0, frames: 0, lastCalc: Date.now() };
+const DATA_CAP_MB = 100;
 
-    // Simulate ToF distance
-    if (mockMoving && mockDirection === 'F') {
-      mockTelemetry.d = Math.max(20, mockTelemetry.d - (Math.random() * 30));
-    } else {
-      mockTelemetry.d = Math.min(3000, mockTelemetry.d + (Math.random() * 20));
-    }
+// Mock telemetry generator
+let mockTelemetry = {
+  v: 7.8, i: 1250, p: 9750, d: 450, pitch: 2.3, roll: -1.1, lowBat: false
+};
+let mockFrameCount = 0;
 
-    // Simulate pitch/roll movement
-    mockTelemetry.pitch = (Math.random() - 0.5) * 10;
-    mockTelemetry.roll = (Math.random() - 0.5) * 10;
+// =============================================================================
+// Utility Functions
+// =============================================================================
+function log(msg, type = "info") {
+  const el = document.getElementById("console");
+  const line = document.createElement("div");
+  line.className = `log-line log-${type}`;
+  line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+  el.appendChild(line);
+  el.scrollTop = el.scrollHeight;
+  if (el.children.length > 50) el.removeChild(el.firstChild);
+}
 
-    return mockTelemetry;
-  }
+function $(id) { return document.getElementById(id); }
 
-  function updateTelemetryDisplay(t) {
-    var vEl = document.getElementById('v');
-    vEl.innerText = t.v.toFixed(2) + ' V';
-    vEl.classList.toggle('warn', t.v > 0.5 && t.v < 6.6);
-
-    document.getElementById('i').innerText = Math.round(t.i) + ' mA';
-    document.getElementById('p').innerText = (t.p / 1000).toFixed(2) + ' W';
-
-    var dEl = document.getElementById('d');
-    dEl.innerText = (t.d > 2000 || t.d === 0) ? 'Clear' : (t.d + ' mm');
-    dEl.classList.toggle('warn', t.d > 20 && t.d < 180);
-
-    document.getElementById('pi').innerText = t.pitch.toFixed(1) + '°';
-    document.getElementById('ro').innerText = t.roll.toFixed(1) + '°';
-  }
-
-  function startMockLoop() {
-    if (mockInterval) return;
-    mockInterval = setInterval(() => {
-      const t = generateMockTelemetry();
-      updateTelemetryDisplay(t);
-    }, 400);
-  }
-
-  function stopMockLoop() {
-    if (mockInterval) {
-      clearInterval(mockInterval);
-      mockInterval = null;
-    }
-  }
-
-  function toggleMockMode() {
-    const enabled = document.getElementById('mockToggle').checked;
-    const badge = document.getElementById('mockBadge');
-    const status = document.getElementById('mockStatus');
-
-    if (enabled) {
-      badge.style.display = 'inline-block';
-      status.textContent = 'Mock telemetry active — UI polishing mode';
-      status.style.color = '#f59e0b';
-      startMockLoop();
-      // Immediately show first mock values
-      updateTelemetryDisplay(generateMockTelemetry());
-    } else {
-      badge.style.display = 'none';
-      status.textContent = '';
-      stopMockLoop();
-      // Reset display to -- when mock disabled
-      ['v','i','p','d','pi','ro'].forEach(id => {
-        document.getElementById(id).innerText = '--';
-        document.getElementById(id).classList.remove('warn');
-      });
-    }
-  }
-
-  // Auto-enable mock mode if running from file:// or localhost
-  if (isMockContext()) {
-    document.getElementById('mockToggle').checked = true;
-    toggleMockMode();
-  }
-
-  // --- Rover Control Logic ---
-  var activeDir = null, timer = null;
-  var sendCmd = (dir) => {
-    var spd = document.getElementById('spd').value;
-    // Update mock state
-    mockDirection = dir;
-    mockMoving = (dir !== 'S');
-    fetch(`/cmd?dir=${dir}&spd=${spd}`).catch(()=>{});
-  };
-  var startDrive = (dir) => {
-    if (activeDir === dir) return;
-    activeDir = dir;
-    sendCmd(dir);
-    clearInterval(timer);
-    timer = setInterval(() => { if (activeDir) sendCmd(activeDir); }, 250);
-  };
-  var stopDrive = () => {
-    activeDir = null;
-    clearInterval(timer);
-    sendCmd('S');
-  };
-  var toggleAutoStop = () => {
-    var on = document.getElementById('as').checked ? 1 : 0;
-    fetch(`/autostop?en=${on}`).catch(()=>{});
-  };
-  var reloadCam = () => {
-    var ip = document.getElementById('camIp').value.trim();
-    document.getElementById('cam').src = `http://${ip}:81/stream?t=${Date.now()}`;
-  };
-  var keyMap = { w:'F', ArrowUp:'F', s:'B', ArrowDown:'B', a:'L', ArrowLeft:'L', d:'R', ArrowRight:'R' };
-  window.addEventListener('keydown', e => {
-    if (e.key === ' ') { stopDrive(); return; }
-    if (keyMap[e.key] && !e.repeat) startDrive(keyMap[e.key]);
+function setMode(mode) {
+  currentMode = mode;
+  document.querySelectorAll(".mode-btn").forEach(b => {
+    b.classList.toggle("active", b.dataset.mode === mode);
   });
-  window.addEventListener('keyup', e => { if (keyMap[e.key]) stopDrive(); });
-  window.addEventListener('blur', stopDrive);
+  const badges = { rover: "ROVER MODE", vision: "VISION PROXY", mock: "MOCK MODE" };
+  const badgeEl = $("modeBadge");
+  badgeEl.textContent = badges[mode];
+  badgeEl.className = `badge ${mode === "mock" ? "badge-mock" : mode === "vision" ? "badge-info" : "badge-ok"}`;
 
-  // Real telemetry polling (only when mock mode is OFF)
-  setInterval(() => {
-    if (document.getElementById('mockToggle').checked) return;
-    fetch('/telemetry').then(r => r.json()).then(t => {
-      updateTelemetryDisplay(t);
-    }).catch(()=>{});
-  }, 400);
+  // Show/hide gamepad vs legacy pad
+  $("gamepad").style.display = "grid";
+  $("legacyPad").style.display = "none";
+
+  // Update camera source
+  updateCamSource();
+
+  // Restart telemetry polling
+  startTelemetryPolling();
+  log(`Switched to ${badges[mode]}`, "info");
+}
+
+function updateCamSource() {
+  const cam = CONFIG[currentMode].cam;
+  if (cam && currentMode !== "mock") {
+    $("cam").src = cam + "?t=" + Date.now();
+  }
+}
+
+function reloadCam() {
+  const ip = $("camIp").value.trim();
+  if (ip) {
+    const url = `http://${ip}:81/stream?t=${Date.now()}`;
+    $("cam").src = url;
+    log(`Camera reloaded: ${url}`, "info");
+  }
+}
+
+function toggleFullscreen() {
+  const wrap = document.querySelector(".cam-wrap");
+  if (!document.fullscreenElement) {
+    wrap.requestFullscreen().catch(() => {});
+  } else {
+    document.exitFullscreen();
+  }
+}
+
+function snapshot() {
+  const modeBase = CONFIG[currentMode].base;
+  if (!modeBase && currentMode !== "mock") return;
+  const url = currentMode === "mock" ? "" : `${modeBase}/snapshot`;
+  if (url) {
+    window.open(url, "_blank");
+    log("Snapshot requested", "info");
+  }
+}
+
+function rotateCam(deg) {
+  camRotation = (camRotation + deg) % 360;
+  $("cam").style.transform = `rotate(${camRotation}deg)`;
+  log(`Camera rotated ${deg}° (total: ${camRotation}°)`, "info");
+}
+
+// =============================================================================
+// Gamepad / Virtual Joystick
+// =============================================================================
+function gpStart(dir) {
+  if (gpTimer) return;
+  sendCmd(dir);
+  gpTimer = setInterval(() => sendCmd(dir), 200);
+}
+
+function gpStop() {
+  if (gpTimer) { clearInterval(gpTimer); gpTimer = null; }
+  sendCmd("S");
+}
+
+// Legacy button pad (keyboard fallback)
+function startDrive(dir) {
+  if (activeDir === dir) return;
+  activeDir = dir;
+  sendCmd(dir);
+  clearInterval(cmdTimer);
+  cmdTimer = setInterval(() => { if (activeDir) sendCmd(activeDir); }, 250);
+}
+
+function stopDrive() {
+  activeDir = null;
+  clearInterval(cmdTimer);
+  sendCmd("S");
+}
+
+function sendCmd(dir) {
+  const spd = $("spd").value;
+  const base = CONFIG[currentMode].base;
+  if (!base && currentMode !== "mock") return;
+
+  // Update mock state
+  mockTelemetry.d = dir === "F" ? Math.max(20, mockTelemetry.d - 30) : Math.min(3000, mockTelemetry.d + 20);
+  mockTelemetry.i = dir !== "S" ? 800 + Math.random() * 800 : 50 + Math.random() * 100;
+  mockTelemetry.p = mockTelemetry.v * mockTelemetry.i;
+
+  if (currentMode === "mock") return;
+
+  fetch(`${base}/cmd?dir=${dir}&spd=${spd}`).catch(e => log(`Cmd error: ${e}`, "danger"));
+}
+
+function toggleAutoStop() {
+  const base = CONFIG[currentMode].base;
+  if (!base && currentMode !== "mock") return;
+  const on = $("as").checked ? 1 : 0;
+  if (currentMode !== "mock") {
+    fetch(`${base}/autostop?en=${on}`).catch(e => log(`AutoStop error: ${e}`, "danger"));
+  }
+}
+
+// =============================================================================
+// Telemetry Polling
+// =============================================================================
+function startTelemetryPolling() {
+  if (telemetryTimer) clearInterval(telemetryTimer);
+  if (currentMode === "mock") {
+    $("mockToggle").checked = true;
+    enableMockMode();
+    return;
+  }
+  $("mockToggle").checked = false;
+  disableMockMode();
+
+  telemetryTimer = setInterval(pollTelemetry, 400);
+  statsTimer = setInterval(pollStats, 1000);
+}
+
+async function pollTelemetry() {
+  const base = CONFIG[currentMode].base;
+  try {
+    const resp = await fetch(`${base}/telemetry`);
+    if (!resp.ok) throw new Error(resp.status);
+    const t = await resp.json();
+    updateTelemetryDisplay(t);
+    updatePowerBudget(t);
+    updateFailsafeBadges(t);
+  } catch (e) {
+    log(`Telemetry fetch failed: ${e}`, "warn");
+    updateConnectionBadge(false);
+  }
+}
+
+async function pollStats() {
+  const base = CONFIG[currentMode].base;
+  try {
+    const resp = await fetch(`${base}/stats`);
+    if (!resp.ok) return;
+    const s = await resp.json();
+    updateBandwidthMeter(s);
+    updateStreamStats(s);
+    updateCVStatus(s);
+    updateConnectionBadge(true);
+  } catch (e) {
+    // Silent fail for stats
+  }
+}
+
+function updateTelemetryDisplay(t) {
+  const vEl = $("v");
+  vEl.textContent = t.v.toFixed(2) + " V";
+  vEl.className = "val " + (t.v > 0.5 && t.v < 6.6 ? "danger" : t.v < 7.0 ? "warn" : "");
+
+  $("i").textContent = Math.round(t.i) + " mA";
+  $("p").textContent = (t.p / 1000).toFixed(2) + " W";
+
+  const dEl = $("d");
+  const dSub = $("dSub");
+  if (t.d > 2000 || t.d === 0) {
+    dEl.textContent = "Clear";
+    dSub.textContent = "No obstacle";
+  } else {
+    dEl.textContent = t.d + " mm";
+    dSub.textContent = t.d < 180 ? "⚠ AUTO-STOP ZONE" : t.d < 500 ? "⚠ Caution" : "Clear";
+  }
+  dEl.className = "val " + (t.d > 20 && t.d < 180 ? "danger" : t.d < 500 ? "warn" : "");
+
+  $("pi").textContent = t.pitch.toFixed(1) + " °";
+  $("ro").textContent = t.roll.toFixed(1) + " °";
+}
+
+function updatePowerBudget(t) {
+  $("pbV").textContent = t.v.toFixed(2) + " V";
+  $("pbI").textContent = Math.round(t.i) + " mA";
+  $("pbP").textContent = (t.p / 1000).toFixed(2) + " W";
+
+  // Estimate runtime: assume 2S 18650 ~5000mAh at nominal, but usable to 6.6V
+  // Rough: remaining Ah * V / W = hours
+  const capacityAh = 5.0; // 2S 18650 typical
+  const usedAh = (t.i / 1000) * (1/3600); // per second
+  const remainingWh = (t.v * capacityAh) * (t.v / 8.4); // very rough
+  const runtimeMin = t.p > 0 ? (remainingWh / (t.p / 1000)) * 60 : 0;
+
+  $("pbRuntime").textContent = runtimeMin > 0 ? Math.round(runtimeMin) + " min" : "--";
+  const note = $("runtimeNote");
+  if (t.v < 7.0) {
+    note.textContent = "⚠ Low voltage - reduce speed, consider return";
+    note.style.color = "var(--warn)";
+  } else if (t.v < 7.4) {
+    note.textContent = "⚡ Nominal - monitor consumption";
+    note.style.color = "var(--accent)";
+  } else {
+    note.textContent = "✅ Healthy - full performance available";
+    note.style.color = "var(--accent)";
+  }
+}
+
+function updateFailsafeBadges(t) {
+  // ToF Auto-Stop
+  const tofActive = t.d > 20 && t.d < 180;
+  $("fsTof").className = "fs-badge " + (tofActive ? "warn" : "ok");
+  $("fsTof").innerHTML = `<span class="dot"></span>18 cm ToF Auto-Stop ${tofActive ? "• ACTIVE" : ""}`;
+
+  // Link failsafe - handled by connection badge
+
+  // CV Assist
+  $("fsCv").className = "fs-badge info";
+  $("fsCv").innerHTML = `<span class="dot"></span>Laptop CV Assist ${currentMode === "vision" ? "• ACTIVE" : "• Standby"}`;
+
+  // Low Battery
+  const lowBat = t.lowBat || t.v < 7.0;
+  $("fsLowBat").className = "fs-badge " + (lowBat ? "warn" : "ok");
+  $("fsLowBat").innerHTML = `<span class="dot"></span>Low-Bat Warning ${lowBat ? "• < 7.0V" : ""}`;
+}
+
+function updateConnectionBadge(connected) {
+  const b = $("connectionBadge");
+  if (connected) {
+    b.textContent = "CONNECTED";
+    b.className = "badge badge-ok";
+    $("fsLink").className = "fs-badge ok";
+    $("fsLink").innerHTML = `<span class="dot"></span>600 ms Link Failsafe`;
+  } else {
+    b.textContent = "DISCONNECTED";
+    b.className = "badge badge-danger";
+    $("fsLink").className = "fs-badge warn";
+    $("fsLink").innerHTML = `<span class="dot"></span>600 ms Link Failsafe • NO HEARTBEAT`;
+  }
+}
+
+function updateBandwidthMeter(s) {
+  const bw = s.bandwidth || {};
+  const used = bw.used_mb || 0;
+  const cap = bw.cap_mb || DATA_CAP_MB;
+  const util = bw.utilization_pct || 0;
+  const kbps = bw.kbps || 0;
+
+  bwStats.sent = bw.bytes_sent || 0;
+  bwStats.received = bw.bytes_received || 0;
+
+  const fill = $("bwFill");
+  fill.style.width = Math.min(100, util) + "%";
+  fill.className = "bw-fill " + (util > 90 ? "danger" : util > 70 ? "warn" : "");
+
+  $("bwUsed").textContent = used.toFixed(1) + " MB";
+  $("bwCap").textContent = " / " + cap.toFixed(0) + " MB";
+  $("kbps").textContent = kbps.toFixed(1) + " kbps";
+}
+
+function updateStreamStats(s) {
+  const stream = s.stream || {};
+  const fps = stream.fps || 0;
+  const kbps = (s.bandwidth || {}).kbps || 0;
+  $("streamStats").textContent = `${fps} fps / ${kbps.toFixed(1)} kbps`;
+}
+
+function updateCVStatus(s) {
+  const cv = s.cv || {};
+  const el = $("cvStatus");
+  const actions = {
+    "NORMAL_CRUISE": "CV: NOMINAL",
+    "OBSTACLE_BRAKE_OR_REROUTE": "CV: OBSTACLE!",
+    "HIGH_TILT_CAUTION": "CV: HIGH TILT",
+    "POWER_SAVE_THROTTLE": "CV: PWR SAVE",
+    "EVENT_SNAPSHOT_CAPTURED": "CV: EVENT CAPTURED"
+  };
+  el.textContent = actions[cv.triage_action] || "CV: --";
+  el.style.color = cv.triage_action === "NORMAL_CRUISE" ? "var(--accent)" :
+                   cv.triage_action.includes("OBSTACLE") ? "var(--danger)" :
+                   cv.triage_action === "EVENT_SNAPSHOT_CAPTURED" ? "var(--warn)" : "var(--info)";
+
+  // Update camera overlay with CV boxes
+  drawCVOverlay(cv);
+}
+
+function drawCVOverlay(cv) {
+  const overlay = $("camOverlay");
+  overlay.innerHTML = "";
+
+  const img = $("cam");
+  const rect = img.getBoundingClientRect();
+
+  // Center zone
+  const cz = document.createElement("div");
+  cz.className = "cam-center-zone";
+  cz.style.cssText = `left:30%;top:30%;width:40%;height:40%;`;
+  overlay.appendChild(cz);
+
+  // Obstacle box
+  if (cv.obstacle_detected && cv.obstacle_bbox) {
+    const [x, y, w, h] = cv.obstacle_bbox;
+    // Normalize to 640x480 then scale to display
+    const scaleX = rect.width / 640;
+    const scaleY = rect.height / 480;
+    const box = document.createElement("div");
+    box.className = cv.center_zone_alert ? "cam-obstacle-box" : "cam-obstacle-box";
+    box.style.cssText = `left:${x*scaleX}px;top:${y*scaleY}px;width:${w*scaleX}px;height:${h*scaleY}px;`;
+    if (cv.center_zone_alert) box.style.borderColor = "var(--danger)";
+    overlay.appendChild(box);
+  }
+
+  // Marker box
+  if (cv.marker_detected && cv.marker_bbox) {
+    const [x, y, w, h] = cv.marker_bbox;
+    const scaleX = rect.width / 640;
+    const scaleY = rect.height / 480;
+    const box = document.createElement("div");
+    box.className = "cam-marker-box";
+    box.style.cssText = `left:${x*scaleX}px;top:${y*scaleY}px;width:${w*scaleX}px;height:${h*scaleY}px;`;
+    overlay.appendChild(box);
+  }
+}
+
+// =============================================================================
+// Bandwidth Profile Controls
+// =============================================================================
+function setProfile(profile) {
+  document.querySelectorAll(".profile-btn[data-profile]").forEach(b => {
+    b.classList.toggle("active", b.dataset.profile === profile);
+  });
+  const base = CONFIG[currentMode].base;
+  if (!base && currentMode !== "mock") return;
+  fetch(`${base}/config`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ profile })
+  }).catch(e => log(`Profile error: ${e}`, "warn"));
+}
+
+function setAutoThrottle() {
+  const enabled = $("autoThrottle").checked;
+  const base = CONFIG[currentMode].base;
+  if (!base && currentMode !== "mock") return;
+  fetch(`${base}/config`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ auto_throttle: enabled })
+  }).catch(e => log(`AutoThrottle error: ${e}`, "warn"));
+}
+
+// =============================================================================
+// Mock Telemetry Mode
+// =============================================================================
+function enableMockMode() {
+  mockEnabled = true;
+  if (telemetryTimer) clearInterval(telemetryTimer);
+  if (statsTimer) clearInterval(statsTimer);
+  updateTelemetryDisplay(mockTelemetry);
+  updatePowerBudget(mockTelemetry);
+  updateFailsafeBadges(mockTelemetry);
+  updateConnectionBadge(false);
+
+  telemetryTimer = setInterval(() => {
+    // Simulate slow battery drain
+    mockTelemetry.v = Math.max(6.6, mockTelemetry.v - 0.001);
+    mockTelemetry.i = mockTelemetry.i * 0.95 + (Math.random() * 200 + 100) * 0.05;
+    mockTelemetry.p = mockTelemetry.v * mockTelemetry.i;
+    mockTelemetry.d = Math.max(20, mockTelemetry.d + (Math.random() - 0.4) * 50);
+    mockTelemetry.pitch = (Math.random() - 0.5) * 15;
+    mockTelemetry.roll = (Math.random() - 0.5) * 15;
+    mockTelemetry.lowBat = mockTelemetry.v < 7.0;
+
+    updateTelemetryDisplay(mockTelemetry);
+    updatePowerBudget(mockTelemetry);
+    updateFailsafeBadges(mockTelemetry);
+  }, 500);
+
+  log("Mock telemetry mode enabled", "info");
+}
+
+function disableMockMode() {
+  mockEnabled = false;
+  log("Mock telemetry mode disabled", "info");
+}
+
+// =============================================================================
+// Keyboard Controls
+// =============================================================================
+const keyMap = { w:"F", ArrowUp:"F", s:"B", ArrowDown:"B", a:"L", ArrowLeft:"L", d:"R", ArrowRight:"R" };
+window.addEventListener("keydown", e => {
+  if (e.key === " ") { gpStop(); return; }
+  if (keyMap[e.key] && !e.repeat) gpStart(keyMap[e.key]);
+});
+window.addEventListener("keyup", e => { if (keyMap[e.key]) gpStop(); });
+window.addEventListener("blur", gpStop);
+
+// =============================================================================
+// Auto-detect Mock Context
+// =============================================================================
+function isMockContext() {
+  const proto = window.location.protocol;
+  const host = window.location.hostname;
+  return proto === "file:" || host === "localhost" || host === "127.0.0.1" || host === "";
+}
+
+// =============================================================================
+// Initialize
+// =============================================================================
+if (isMockContext()) {
+  setMode("mock");
+} else {
+  setMode("rover");
+}
+
+// Periodic camera health check
+setInterval(() => {
+  const img = $("cam");
+  if (img.complete && img.naturalWidth === 0) {
+    log("Camera stream may be stalled", "warn");
+  }
+}, 10000);
+
+log("Mars Pathfinder Mini Mission Control initialized", "info");
 </script>
 </body>
 </html>
