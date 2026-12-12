@@ -1,5 +1,6 @@
 #include <WiFi.h>
 #include <WebServer.h>
+#include <ESPmDNS.h>
 #include <Wire.h>
 #include <Adafruit_INA219.h>
 #include <VL53L0X.h>
@@ -32,12 +33,24 @@ bool mpuReady = false;
 WebServer server(80);
 unsigned long lastCmdTime = 0;
 unsigned long lastSensorTime = 0;
+unsigned long lastRampTime = 0;
 const unsigned long FAILSAFE_MS = 600;
 const uint16_t OBSTACLE_STOP_MM = 180; // Auto-stop forward drive under 18 cm
+
+// Configurable firmware polish parameters (zero pin changes)
+const char* MDNS_HOST = "rover";
+const unsigned long PWM_RAMP_MS = 300;  // Soft-start/soft-stop ramp duration (ms)
+const unsigned long RAMP_TICK_MS = 10;  // Ramp update interval (ms)
+const float LOW_BAT_THRESHOLD_V = 7.0f; // 3.5V/cell warning for 2S pack
 
 bool isMoving = false;
 bool movingForward = false;
 bool autoStopEnabled = true;
+
+int targetLeft = 0;
+int targetRight = 0;
+float currentLeft = 0.0f;
+float currentRight = 0.0f;
 
 // Cached telemetry
 float packV = 0, packI = 0, packP = 0;
@@ -60,10 +73,68 @@ void setRight(int dir, int spd) {
 }
 
 void stopMotors() {
+  targetLeft = 0;
+  targetRight = 0;
+  isMoving = false;
+  movingForward = false;
+}
+
+void hardStopMotors() {
+  targetLeft = 0;
+  targetRight = 0;
+  currentLeft = 0.0f;
+  currentRight = 0.0f;
   setLeft(0, 0);
   setRight(0, 0);
   isMoving = false;
   movingForward = false;
+}
+
+float stepPwmChannel(float current, int target, float maxDelta) {
+  float diff = (float)target - current;
+  if (fabsf(diff) <= maxDelta) return (float)target;
+  return current + ((diff > 0.0f) ? maxDelta : -maxDelta);
+}
+
+void applyMotorOutput() {
+  int lVal = (int)roundf(currentLeft);
+  if (targetLeft == 0 && abs(lVal) < 2) {
+    setLeft(0, 0);
+  } else if (lVal > 0) {
+    setLeft(1, constrain(lVal, 0, 255));
+  } else if (lVal < 0) {
+    setLeft(-1, constrain(-lVal, 0, 255));
+  } else {
+    setLeft(0, 0);
+  }
+
+  int rVal = (int)roundf(currentRight);
+  if (targetRight == 0 && abs(rVal) < 2) {
+    setRight(0, 0);
+  } else if (rVal > 0) {
+    setRight(1, constrain(rVal, 0, 255));
+  } else if (rVal < 0) {
+    setRight(-1, constrain(-rVal, 0, 255));
+  } else {
+    setRight(0, 0);
+  }
+}
+
+void updateMotorRamp() {
+  unsigned long now = millis();
+  unsigned long dt = now - lastRampTime;
+  if (dt < RAMP_TICK_MS) return;
+  lastRampTime = now;
+
+  if (PWM_RAMP_MS == 0) {
+    currentLeft = (float)targetLeft;
+    currentRight = (float)targetRight;
+  } else {
+    float maxDelta = (255.0f * (float)dt) / (float)PWM_RAMP_MS;
+    currentLeft = stepPwmChannel(currentLeft, targetLeft, maxDelta);
+    currentRight = stepPwmChannel(currentRight, targetRight, maxDelta);
+  }
+  applyMotorOutput();
 }
 
 // ======== MPU6050 Direct I2C Helpers ========
@@ -245,13 +316,15 @@ void handleCmd() {
     if (autoStopEnabled && tofReady && distMM > 20 && distMM < OBSTACLE_STOP_MM) {
       stopMotors();
     } else {
-      setLeft(1, spd); setRight(1, spd);
-      isMoving = true; movingForward = true;
+      targetLeft = spd;
+      targetRight = spd;
+      isMoving = true;
+      movingForward = true;
     }
   }
-  else if (dir == "B") { setLeft(-1, spd); setRight(-1, spd); isMoving = true; movingForward = false; }
-  else if (dir == "L") { setLeft(-1, spd); setRight( 1, spd); isMoving = true; movingForward = false; }
-  else if (dir == "R") { setLeft( 1, spd); setRight(-1, spd); isMoving = true; movingForward = false; }
+  else if (dir == "B") { targetLeft = -spd; targetRight = -spd; isMoving = true; movingForward = false; }
+  else if (dir == "L") { targetLeft = -spd; targetRight =  spd; isMoving = true; movingForward = false; }
+  else if (dir == "R") { targetLeft =  spd; targetRight = -spd; isMoving = true; movingForward = false; }
   else                 { stopMotors(); }
 
   lastCmdTime = millis();
@@ -264,12 +337,14 @@ void handleAutoStop() {
 }
 
 void handleTelemetry() {
+  bool lowBat = (inaReady && packV > 0.5f && packV < LOW_BAT_THRESHOLD_V);
   String json = "{\"v\":" + String(packV, 2) +
                 ",\"i\":" + String(packI, 1) +
                 ",\"p\":" + String(packP, 1) +
                 ",\"d\":" + String(distMM) +
                 ",\"pitch\":" + String(pitchDeg, 1) +
-                ",\"roll\":" + String(rollDeg, 1) + "}";
+                ",\"roll\":" + String(rollDeg, 1) +
+                ",\"lowBat\":" + String(lowBat ? "true" : "false") + "}";
   server.send(200, "application/json", json);
 }
 
@@ -278,7 +353,7 @@ void setup() {
 
   pinMode(PWMA, OUTPUT); pinMode(AIN1, OUTPUT); pinMode(AIN2, OUTPUT);
   pinMode(PWMB, OUTPUT); pinMode(BIN1, OUTPUT); pinMode(BIN2, OUTPUT);
-  stopMotors();
+  hardStopMotors();
 
   Wire.begin(21, 22);
   Wire.setClock(100000); // 100 kHz for rock-solid shared I2C
@@ -298,6 +373,8 @@ void setup() {
   mpuReady = initMPU6050();
   Serial.println(mpuReady ? "MPU6050 : OK (0x68)" : "MPU6050 : NOT FOUND");
 
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname(MDNS_HOST);
   WiFi.begin(ssid, password);
   Serial.print("Connecting to WiFi");
   while (WiFi.status() != WL_CONNECTED) {
@@ -305,6 +382,15 @@ void setup() {
     Serial.print(".");
   }
   Serial.println("\nRover Teleop Console: http://" + WiFi.localIP().toString());
+
+  if (MDNS.begin(MDNS_HOST)) {
+    MDNS.addService("http", "tcp", 80);
+    Serial.println("mDNS active: http://" + String(MDNS_HOST) + ".local/");
+  } else {
+    Serial.println("mDNS setup failed");
+  }
+
+  lastRampTime = millis();
 
   server.on("/", handleRoot);
   server.on("/cmd", handleCmd);
@@ -324,4 +410,6 @@ void loop() {
   if (isMoving && (millis() - lastCmdTime > FAILSAFE_MS)) {
     stopMotors();
   }
+
+  updateMotorRamp();
 }
