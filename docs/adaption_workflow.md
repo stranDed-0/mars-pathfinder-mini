@@ -8,6 +8,22 @@
 
 Produce a **labeled, Adaption-ready dataset** (`data/telemetry_triage_dataset.jsonl` + `.csv`) that maps rover telemetry + CV features → **autonomy actions** (triage decisions), then submit via the StarForge Adaption pipeline for model fine-tuning credits. Use the included `vision/adaption_triage.py` for local rule-based inference or Adaption API inference with automatic fallback.
 
+> 🔗 **Reference Implementation:** [AdaptionLabs Planetary Rover Demo](https://how-a-planetary-rover-turns-telemetry-into-action.adaptionlabs.app) — Live demo of the expected triage behavior. Our dataset schema and `vision/adaption_triage.py` logic should match this.
+
+### What the Reference Demo Shows
+
+The live demo at **https://how-a-planetary-rover-turns-telemetry-into-action.adaptionlabs.app** demonstrates:
+
+| UI Element | Expected Behavior |
+|------------|-------------------|
+| **Telemetry Inputs** | 9 sensor inputs: ToF distance, pitch/roll, pack voltage, current, power, CV obstacle %, bandwidth %, link RTT |
+| **Triage Output** | 3 outputs: Action (4 classes), Stream Profile (ECO/BALANCED/INSPECT), Save High-Res Snapshot (bool) |
+| **Action Logic** | NORMAL_CRUISE → OBSTACLE_REROUTE → HIGH_TILT_CAUTION → POWER_SAVE_THROTTLE priority chain |
+| **Stream Profile** | ECO (link degraded) / BALANCED (normal) / INSPECT (close inspection needed) |
+| **Snapshot Trigger** | True for obstacles, high tilt, events; False for normal cruise |
+
+Our `data/generate_triage_dataset.py` and `vision/adaption_triage.py` implement this exact logic deterministically.
+
 ---
 
 ## ✅ Team Eligibility Checklist (MANDATORY)
