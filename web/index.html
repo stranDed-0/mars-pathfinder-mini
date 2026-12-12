@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Rover Teleop Console</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #111; color: #eee; text-align: center; margin: 0; padding: 10px; }
+  .cam-wrap { max-width: 420px; margin: 0 auto 8px; background: #000; border: 2px solid #333; border-radius: 8px; overflow: hidden; }
+  img { width: 100%; display: block; min-height: 170px; background: #000; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; max-width: 420px; margin: 8px auto; }
+  .card { background: #1e1e1e; padding: 7px 6px; border-radius: 8px; border: 1px solid #333; }
+  .lbl { font-size: 0.72rem; color: #aaa; }
+  .val { font-size: 1.05rem; font-weight: bold; color: #4ade80; }
+  .warn { color: #f87171 !important; }
+  .pad { display: grid; grid-template-columns: repeat(3, 76px); gap: 8px; justify-content: center; margin: 12px auto; }
+  button { height: 60px; font-size: 1.15rem; font-weight: bold; border: none; border-radius: 10px; background: #2d2d2d; color: #fff; cursor: pointer; touch-action: none; }
+  button:active { background: #2563eb; }
+  .stop { background: #dc2626; }
+  .ctrl-row { display: flex; justify-content: center; align-items: center; gap: 12px; margin: 8px auto; flex-wrap: wrap; font-size: 0.85rem; }
+  input[type=range] { width: 180px; }
+  .small { font-size: 0.75rem; color: #999; margin-top: 4px; }
+  .mock-badge { display: inline-block; background: #f59e0b; color: #111; padding: 2px 8px; border-radius: 4px; font-size: 0.7rem; font-weight: bold; margin-left: 8px; vertical-align: middle; }
+  .mock-toggle { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 8px auto; font-size: 0.85rem; }
+  .mock-toggle label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .mock-toggle input[type=checkbox] { width: 18px; height: 18px; accent-color: #f59e0b; }
+</style>
+</head>
+<body>
+  <h3 style="margin:2px 0 6px;">Rover Teleop Console <span id="mockBadge" class="mock-badge" style="display:none;">MOCK MODE</span></h3>
+
+  <div class="mock-toggle">
+    <label>
+      <input type="checkbox" id="mockToggle" onchange="toggleMockMode()">
+      Mock Telemetry Mode
+    </label>
+    <span id="mockStatus" class="small"></span>
+  </div>
+
+  <div class="cam-wrap">
+    <img id="cam" src="http://10.17.215.8:81/stream" alt="ESP32-CAM Stream">
+  </div>
+  <div style="margin-bottom:6px;">
+    <input id="camIp" value="10.17.215.8" style="width:115px;padding:4px;background:#222;color:#fff;border:1px solid #444;border-radius:4px;">
+    <button onclick="reloadCam()" style="height:26px;font-size:0.78rem;padding:0 10px;">Reload Cam</button>
+  </div>
+
+  <div class="grid">
+    <div class="card"><div class="lbl">Battery</div><div id="v" class="val">-- V</div></div>
+    <div class="card"><div class="lbl">Current</div><div id="i" class="val">-- mA</div></div>
+    <div class="card"><div class="lbl">Power</div><div id="p" class="val">-- W</div></div>
+    <div class="card"><div class="lbl">ToF Dist</div><div id="d" class="val">-- mm</div></div>
+    <div class="card"><div class="lbl">Pitch</div><div id="pi" class="val">-- &deg;</div></div>
+    <div class="card"><div class="lbl">Roll</div><div id="ro" class="val">-- &deg;</div></div>
+  </div>
+
+  <div class="ctrl-row">
+    <div>Speed: <span id="spdVal">180</span>
+      <input id="spd" type="range" min="80" max="255" value="180" oninput="document.getElementById('spdVal').innerText=this.value">
+    </div>
+    <label><input id="as" type="checkbox" checked onchange="toggleAutoStop()"> ToF Auto-Stop (&lt;18cm)</label>
+  </div>
+
+  <div class="pad">
+    <div></div>
+    <button onpointerdown="startDrive('F')" onpointerup="stopDrive()" onpointerleave="stopDrive()">W / &#8593;</button>
+    <div></div>
+    <button onpointerdown="startDrive('L')" onpointerup="stopDrive()" onpointerleave="stopDrive()">A / &#8592;</button>
+    <button class="stop" onclick="stopDrive()">STOP</button>
+    <button onpointerdown="startDrive('R')" onpointerup="stopDrive()" onpointerleave="stopDrive()">D / &#8594;</button>
+    <div></div>
+    <button onpointerdown="startDrive('B')" onpointerup="stopDrive()" onpointerleave="stopDrive()">S / &#8595;</button>
+    <div></div>
+  </div>
+  <div class="small">Keys: W A S D / Arrows &bull; Space = Stop &bull; 600ms link failsafe active</div>
+
+<script>
+  // Detect if we're running in mock-friendly context (file:// or localhost)
+  const isMockContext = () => {
+    const proto = window.location.protocol;
+    const host = window.location.hostname;
+    return proto === 'file:' || host === 'localhost' || host === '127.0.0.1' || host === '';
+  };
+
+  // Mock telemetry generator
+  let mockTelemetry = {
+    v: 7.8,      // Battery voltage (V)
+    i: 1250,     // Current (mA)
+    p: 9750,     // Power (mW)
+    d: 450,      // ToF distance (mm)
+    pitch: 2.3,  // Pitch (degrees)
+    roll: -1.1   // Roll (degrees)
+  };
+  let mockInterval = null;
+  let mockDirection = 'F';
+  let mockMoving = false;
+
+  function generateMockTelemetry() {
+    // Simulate battery drain
+    mockTelemetry.v = Math.max(6.6, mockTelemetry.v - (Math.random() * 0.002));
+    // Simulate current variation based on movement
+    if (mockMoving) {
+      mockTelemetry.i = 800 + Math.random() * 800;
+    } else {
+      mockTelemetry.i = 50 + Math.random() * 100;
+    }
+    mockTelemetry.p = mockTelemetry.v * mockTelemetry.i;
+
+    // Simulate ToF distance
+    if (mockMoving && mockDirection === 'F') {
+      mockTelemetry.d = Math.max(20, mockTelemetry.d - (Math.random() * 30));
+    } else {
+      mockTelemetry.d = Math.min(3000, mockTelemetry.d + (Math.random() * 20));
+    }
+
+    // Simulate pitch/roll movement
+    mockTelemetry.pitch = (Math.random() - 0.5) * 10;
+    mockTelemetry.roll = (Math.random() - 0.5) * 10;
+
+    return mockTelemetry;
+  }
+
+  function updateTelemetryDisplay(t) {
+    var vEl = document.getElementById('v');
+    vEl.innerText = t.v.toFixed(2) + ' V';
+    vEl.classList.toggle('warn', t.v > 0.5 && t.v < 6.6);
+
+    document.getElementById('i').innerText = Math.round(t.i) + ' mA';
+    document.getElementById('p').innerText = (t.p / 1000).toFixed(2) + ' W';
+
+    var dEl = document.getElementById('d');
+    dEl.innerText = (t.d > 2000 || t.d === 0) ? 'Clear' : (t.d + ' mm');
+    dEl.classList.toggle('warn', t.d > 20 && t.d < 180);
+
+    document.getElementById('pi').innerText = t.pitch.toFixed(1) + '°';
+    document.getElementById('ro').innerText = t.roll.toFixed(1) + '°';
+  }
+
+  function startMockLoop() {
+    if (mockInterval) return;
+    mockInterval = setInterval(() => {
+      const t = generateMockTelemetry();
+      updateTelemetryDisplay(t);
+    }, 400);
+  }
+
+  function stopMockLoop() {
+    if (mockInterval) {
+      clearInterval(mockInterval);
+      mockInterval = null;
+    }
+  }
+
+  function toggleMockMode() {
+    const enabled = document.getElementById('mockToggle').checked;
+    const badge = document.getElementById('mockBadge');
+    const status = document.getElementById('mockStatus');
+
+    if (enabled) {
+      badge.style.display = 'inline-block';
+      status.textContent = 'Mock telemetry active — UI polishing mode';
+      status.style.color = '#f59e0b';
+      startMockLoop();
+      // Immediately show first mock values
+      updateTelemetryDisplay(generateMockTelemetry());
+    } else {
+      badge.style.display = 'none';
+      status.textContent = '';
+      stopMockLoop();
+      // Reset display to -- when mock disabled
+      ['v','i','p','d','pi','ro'].forEach(id => {
+        document.getElementById(id).innerText = '--';
+        document.getElementById(id).classList.remove('warn');
+      });
+    }
+  }
+
+  // Auto-enable mock mode if running from file:// or localhost
+  if (isMockContext()) {
+    document.getElementById('mockToggle').checked = true;
+    toggleMockMode();
+  }
+
+  // --- Rover Control Logic ---
+  var activeDir = null, timer = null;
+  var sendCmd = (dir) => {
+    var spd = document.getElementById('spd').value;
+    // Update mock state
+    mockDirection = dir;
+    mockMoving = (dir !== 'S');
+    fetch(`/cmd?dir=${dir}&spd=${spd}`).catch(()=>{});
+  };
+  var startDrive = (dir) => {
+    if (activeDir === dir) return;
+    activeDir = dir;
+    sendCmd(dir);
+    clearInterval(timer);
+    timer = setInterval(() => { if (activeDir) sendCmd(activeDir); }, 250);
+  };
+  var stopDrive = () => {
+    activeDir = null;
+    clearInterval(timer);
+    sendCmd('S');
+  };
+  var toggleAutoStop = () => {
+    var on = document.getElementById('as').checked ? 1 : 0;
+    fetch(`/autostop?en=${on}`).catch(()=>{});
+  };
+  var reloadCam = () => {
+    var ip = document.getElementById('camIp').value.trim();
+    document.getElementById('cam').src = `http://${ip}:81/stream?t=${Date.now()}`;
+  };
+  var keyMap = { w:'F', ArrowUp:'F', s:'B', ArrowDown:'B', a:'L', ArrowLeft:'L', d:'R', ArrowRight:'R' };
+  window.addEventListener('keydown', e => {
+    if (e.key === ' ') { stopDrive(); return; }
+    if (keyMap[e.key] && !e.repeat) startDrive(keyMap[e.key]);
+  });
+  window.addEventListener('keyup', e => { if (keyMap[e.key]) stopDrive(); });
+  window.addEventListener('blur', stopDrive);
+
+  // Real telemetry polling (only when mock mode is OFF)
+  setInterval(() => {
+    if (document.getElementById('mockToggle').checked) return;
+    fetch('/telemetry').then(r => r.json()).then(t => {
+      updateTelemetryDisplay(t);
+    }).catch(()=>{});
+  }, 400);
+</script>
+</body>
+</html>
